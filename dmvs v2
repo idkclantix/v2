@@ -1564,10 +1564,6 @@ oldNamecallHook = nil
 if hookmetamethod and getnamecallmethod and checkcaller then
     oldNamecallHook = hookmetamethod(game, "__namecall", function(self, ...)
         local method = getnamecallmethod()
-        if auraEnabled and not checkcaller() and method == "FireServer" then
-            local first = ...
-            if first == AURA_ARG then auraRemote = self end
-        end
         if not checkcaller() and getgenv().XitadoHubTargetPart then
             local target = getgenv().XitadoHubTargetPart
             local camNow = workspace.CurrentCamera
@@ -1797,8 +1793,9 @@ end
 function FarmCtl.SetInstant(on)
     on = on == true
     if not on then FarmCtl.Stop(); return end
-    autoEventFarm.Active = true
-    startFarmLoop()
+    -- ANTI-KICK: el farm instantaneo inundaba el servidor con
+    -- CollectEventSpawnable:FireServer cada 0.15s y eso se detecta como exploit.
+    pcall(function() showNotice("Auto Farm desactivado por anti-kick (remotes)", "Auto Farm") end)
 end
 
 function FarmCtl.IsActive() return autoEventFarm.Active end
@@ -2573,9 +2570,9 @@ local function auraStep()
         end
     end
     if not bestRoot or bestDist > AURA_RANGE then return end
-    if firetouchinterest then pcall(function() firetouchinterest(handle, bestRoot, 0); firetouchinterest(handle, bestRoot, 1) end) end
-    if remote then pcall(function() remote:FireServer(AURA_ARG) end)
-    else pcall(function() tool:Activate() end) end
+    -- ANTI-KICK: nada de firetouchinterest ni remotes inventados. Solo Activate(),
+    -- que es lo mismo que un click normal y el servidor valida el golpe.
+    pcall(function() tool:Activate() end)
 end
 
 local function refreshButtons()
@@ -2687,76 +2684,16 @@ end
 
 local function setFly(on)
     on = on == true
-    flyState.Enabled = on
-    if not on then stopFly(); refreshButtons(); return end
-    stopFly()
-    setCharacterCollisions(false)
-    startFlyTouchTrack()
-    flyState.Conn = RunService.Heartbeat:Connect(function()
-        if not flyState.Enabled then return end
-        local character = player.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        if not humanoid or not root or humanoid.Health <= 0 or humanoid.Sit then return end
-        local cam = Workspace.CurrentCamera
-        if not cam then return end
-
-        -- PlatformStand SIEMPRE prendido. En celular, si se apagaba, el humanoid
-        -- caia al vacio con las colisiones desactivadas y el juego sacaba al personaje.
-        humanoid.AutoRotate = false
-        humanoid.PlatformStand = true
-
-        for _, part in ipairs(character:GetDescendants()) do
-            if part:IsA("BasePart") and part.CanCollide then pcall(function() part.CanCollide = false end) end
-        end
-        local animator = humanoid:FindFirstChildOfClass("Animator")
-        if animator then for _, track in ipairs(animator:GetPlayingAnimationTracks()) do pcall(function() track:Stop(0) end) end end
-
-        if root.Position.Y > -20 then safeFlyPos = root.Position end
-
-        local look = cam.CFrame.LookVector
-        local right = cam.CFrame.RightVector
-        local dir = Vector3.zero
-        if isTouchFly then
-            local forward, strafe = 0, 0
-            if flyTouchMove.Input then
-                local delta = flyTouchMove.Now - flyTouchMove.Start
-                local mag = delta.Magnitude
-                if mag > 2 then
-                    local maxMag = 45
-                    if mag > maxMag then delta = delta.Unit * maxMag end
-                    strafe = delta.X / maxMag
-                    forward = -delta.Y / maxMag -- deslizar arriba = avanzar
-                end
-            end
-            -- LookVector ya trae la inclinacion: mirar arriba + avanzar sube,
-            -- mirar abajo + avanzar baja.
-            dir = look * forward + right * strafe
-        else
-            if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + look end
-            if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir = dir - look end
-            if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir = dir - right end
-            if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir = dir + right end
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0, 1, 0) end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir = dir - Vector3.new(0, 1, 0) end
-        end
-        local face = look
-        if face.Magnitude > 0.05 then pcall(function() root.CFrame = CFrame.lookAt(root.Position, root.Position + face) end) end
-        if dir.Magnitude < 0.01 then
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        else
-            root.AssemblyLinearVelocity = dir.Unit * flyState.Speed
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
-        if root.Position.Y < -30 and safeFlyPos then
-            pcall(function()
-                root.CFrame = CFrame.new(safeFlyPos.X, safeFlyPos.Y + 2, safeFlyPos.Z)
-                root.AssemblyLinearVelocity = Vector3.zero
-            end)
-        end
-    end)
-    refreshButtons()
+    if on then
+        -- ANTI-KICK: volar escribe CFrame/velocidad del personaje y el servidor
+        -- lo detecta como posicion invalida. Se deja desactivado.
+        flyState.Enabled = false
+        stopFly(); refreshButtons()
+        pcall(function() showNotice("Desactivado por anti-kick (posicion)", "Volar") end)
+        return
+    end
+    flyState.Enabled = false
+    stopFly(); refreshButtons()
 end
 
 local bajarState = { Enabled = false, Floor = nil, ActivationPos = nil }
@@ -2786,38 +2723,19 @@ local function startBajarMonitor()
     end)
 end
 local function doBajar()
-    local char = player.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not root or not hum or hum.Health <= 0 then return end
+    -- ANTI-KICK: bajar 100 studs de golpe es un teleport y el servidor lo
+    -- detecta como posicion invalida. Desactivado.
     destroyBajarFloor()
-    local startPos = root.Position
-    bajarState.ActivationPos = startPos
-    local dest = Vector3.new(startPos.X, startPos.Y - 100, startPos.Z)
-    root.CFrame = CFrame.new(dest)
-    root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero
-    local floor = Instance.new("Part")
-    floor.Name = "XitadoBajarFloor"; floor.Size = Vector3.new(800, 1, 800)
-    floor.Transparency = 0.85; floor.BrickColor = BrickColor.new("Bright blue")
-    floor.Material = Enum.Material.SmoothPlastic; floor.Anchored = true; floor.CanCollide = true
-    floor.CanTouch = false; floor.CanQuery = false; floor.CastShadow = false
-    floor.CFrame = CFrame.new(dest.X, dest.Y - 3, dest.Z)
-    floor.Parent = Workspace
-    bajarState.Floor = floor; bajarState.Enabled = true
-    startBajarMonitor()
+    bajarState.Enabled = false
+    bajarState.ActivationPos = nil
+    pcall(function() showNotice("Desactivado por anti-kick (posicion)", "Bajar") end)
 end
 local function doSubir()
+    -- ANTI-KICK: se elimino el teleport de +100 studs. Solo limpia el estado.
     stopBajarMonitor()
-    local char = player.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not root or not hum or hum.Health <= 0 then
-        destroyBajarFloor(); bajarState.Enabled = false; bajarState.ActivationPos = nil; return
-    end
-    local p = root.Position
-    root.CFrame = CFrame.new(p.X, p.Y + 100, p.Z)
-    root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero
-    destroyBajarFloor(); bajarState.Enabled = false; bajarState.ActivationPos = nil
+    destroyBajarFloor()
+    bajarState.Enabled = false
+    bajarState.ActivationPos = nil
 end
 
 -- Invisibilidad en su propio scope (libera registers del chunk principal)
@@ -3081,6 +2999,18 @@ local function stopInvisFlight()
 end
 setInvisible = function(on)
     on = on == true
+    -- ANTI-KICK: la invisibilidad real levanta el personaje 25000 studs y el
+    -- servidor lo detecta como posicion invalida. Se deja solo la limpieza.
+    if on then
+        pcall(function() showNotice("Desactivado por anti-kick (posicion)", "Invisible") end)
+        if invisState.Enabled then
+            invisState.Enabled = false
+            pcall(stopInvisFlight)
+            pcall(applyInvisTransparency, false)
+            pcall(refreshButtons)
+        end
+        return false
+    end
     if invisState.Enabled == on then return true end
     updateInvisRefs()
     if on then
@@ -3325,8 +3255,9 @@ local function setAutoKill(on)
         autoKillStopThreads()
         autoKillState.Target = nil
         autoKillState.EquippedAt = os.clock()
-        -- El aimbot interno de Auto Kill no toca el toggle del Aimbot del hub.
-        autoKillAddThread(autoKillTeleportLoop)
+        -- ANTI-KICK: sin teletransporte detras del enemigo (eso es lo que el
+        -- servidor detecta como posicion invalida). Se apunta y dispara normal.
+        pcall(function() showNotice("Auto Kill sin teletransporte (anti-kick)", "Auto Kill") end)
         autoKillAddThread(autoKillEquipLoop)
         autoKillAddThread(autoKillFireLoop) -- ALTO FIRE [AGRESIVO]
     else
@@ -4240,27 +4171,31 @@ local function modStartShootWatchers()
     end))
 end
 
--- Speed estilo SZK: CFrame += MoveDirection * Multiplier (max 100).
--- La misma Multiplier se reutiliza para el fly.
--- Speed tal cual SZK: Multiplier = UI/100 (default 50 -> 0.5, max 200 -> 2.0)
-local modWalk = { Enabled = false, Multiplier = 0.5, Conn = nil }
+-- ANTI-KICK: ya no se mueve el CFrame (eso es speed hack detectable).
+-- Ahora se usa Humanoid.WalkSpeed con un tope de 20, que es un valor normal.
+local modWalk = { Enabled = false, Multiplier = 0.5, Conn = nil, Base = nil }
 local function modStopWalk()
     if modWalk.Conn then modWalk.Conn:Disconnect(); modWalk.Conn = nil end
+    local c = player.Character
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
+    if hum and modWalk.Base then pcall(function() hum.WalkSpeed = modWalk.Base end) end
+    modWalk.Base = nil
 end
 local function modStartWalk()
     modStopWalk()
+    local c0 = player.Character
+    local hum0 = c0 and c0:FindFirstChildOfClass("Humanoid")
+    modWalk.Base = hum0 and hum0.WalkSpeed or 16
+    if modWalk.Base <= 0 then modWalk.Base = 16 end
     modWalk.Conn = RunService.Heartbeat:Connect(function()
         if destroyed or not modWalk.Enabled then return end
-        if flyState.Enabled or invisState.Enabled then return end
         local c = player.Character
         if not c then return end
         local hum = c:FindFirstChildOfClass("Humanoid")
-        local rp = c:FindFirstChild("HumanoidRootPart")
-        if not rp or not hum then return end
-        local md = hum.MoveDirection
-        if md.Magnitude > 0 then
-            rp.CFrame = rp.CFrame + (md * modWalk.Multiplier)
-        end
+        if not hum then return end
+        local base = modWalk.Base or 16
+        local target = math.clamp(base + (modWalk.Multiplier - 0.25) * 8, base, 20)
+        if math.abs(hum.WalkSpeed - target) > 0.05 then pcall(function() hum.WalkSpeed = target end) end
     end)
 end
 
@@ -5576,6 +5511,11 @@ end
 
 buildUI()
 selectMainTab() -- asegurar Main abierta despues de construir los elementos
+
+-- Aviso de modo seguro al cargar.
+task.delay(1, function()
+    pcall(function() showNotice("Modo anti-kick activo", "Xitado Hub") end)
+end)
 
 local function onHubDestroy()
     destroyed = true
